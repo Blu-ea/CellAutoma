@@ -1,16 +1,19 @@
 use anyhow::Result;
 
 use vulkanalia::bytecode::Bytecode;
-use vulkanalia::vk::{
-    PipelineRobustnessBufferBehavior,
-    ShaderStageFlags
-};
+use vulkanalia::vk::{PipelineRobustnessBufferBehavior, ShaderStageFlags};
 
 use vulkanalia::prelude::v1_0::*;
 
-use crate::vulkan::AppData;
 use crate::vulkan::obj::Vertex;
+use crate::vulkan::AppData;
 
+pub unsafe fn create_pipeline_all(device: &Device, data: &mut AppData) -> Result<()> {
+    create_pipeline(device, data)?;
+    create_grid_pipeline(device, data)?;
+    create_compute_pipeline(device, data)?;
+    Ok(())
+}
 
 pub unsafe fn create_shader_module(device: &Device, bytecode: &[u8]) -> Result<vk::ShaderModule> {
     let bytecode = Bytecode::new(bytecode).unwrap();
@@ -19,7 +22,6 @@ pub unsafe fn create_shader_module(device: &Device, bytecode: &[u8]) -> Result<v
         .code_size(bytecode.code_size());
     Ok(device.create_shader_module(&info, None)?)
 }
-
 
 pub unsafe fn create_pipeline(device: &Device, data: &mut AppData) -> Result<()> {
     // Stages
@@ -80,7 +82,6 @@ pub unsafe fn create_pipeline(device: &Device, data: &mut AppData) -> Result<()>
     let viewport_state = vk::PipelineViewportStateCreateInfo::builder()
         .viewports(viewports)
         .scissors(scissors);
-
 
     // Rasterization State
 
@@ -146,7 +147,6 @@ pub unsafe fn create_pipeline(device: &Device, data: &mut AppData) -> Result<()>
 
     Ok(())
 }
-
 
 pub unsafe fn create_grid_pipeline(device: &Device, data: &mut AppData) -> Result<()> {
     // Stages
@@ -231,13 +231,6 @@ pub unsafe fn create_grid_pipeline(device: &Device, data: &mut AppData) -> Resul
         .attachments(attachments)
         .blend_constants([0.0, 0.0, 0.0, 0.0]);
 
-    // Layout
-
-    let set_layouts = &[data.descriptor_set_layout];
-    let layout_info = vk::PipelineLayoutCreateInfo::builder().set_layouts(set_layouts);
-
-    // data.grid_pipeline_layout = device.create_pipeline_layout(&layout_info, None)?;
-
     // Create
 
     let stages = &[vert_stage, frag_stage];
@@ -251,7 +244,7 @@ pub unsafe fn create_grid_pipeline(device: &Device, data: &mut AppData) -> Resul
         .rasterization_state(&rasterization_state)
         .multisample_state(&multisample_state)
         .color_blend_state(&color_blend_state)
-        .layout(data.pipeline_layout)
+        .layout(data.pipeline_layout) // We use the same layout as the main pipeline
         .render_pass(data.render_pass)
         .push_next(&mut robustness_info)
         .subpass(0);
@@ -264,6 +257,46 @@ pub unsafe fn create_grid_pipeline(device: &Device, data: &mut AppData) -> Resul
 
     device.destroy_shader_module(vert_shader_module, None);
     device.destroy_shader_module(frag_shader_module, None);
+
+    Ok(())
+}
+
+pub unsafe fn create_compute_pipeline(device: &Device, data: &mut AppData) -> Result<()> {
+    let comp = include_bytes!("../../shader/.spv/comp/comp.spv");
+    let comp_shader_module = create_shader_module(device, &comp[..])?;
+    let comp_stage = vk::PipelineShaderStageCreateInfo::builder()
+        .stage(ShaderStageFlags::COMPUTE)
+        .module(comp_shader_module)
+        .name(b"main\0");
+
+    let current_buff = vk::DescriptorSetLayoutBinding::builder()
+        .binding(0)
+        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+        .descriptor_count(1)
+        .stage_flags(vk::ShaderStageFlags::COMPUTE);
+
+    let next_buff = vk::DescriptorSetLayoutBinding::builder()
+        .binding(1)
+        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+        .descriptor_count(1)
+        .stage_flags(vk::ShaderStageFlags::COMPUTE);
+    let bindings = &[current_buff, next_buff];
+
+    let _info = vk::DescriptorSetLayoutCreateInfo::builder().bindings(bindings);
+
+    let set_layouts = &[data.compute_descriptor_set_layout];
+    let layout_info = vk::PipelineLayoutCreateInfo::builder().set_layouts(set_layouts);
+    data.compute_pipeline_layout = device.create_pipeline_layout(&layout_info, None)?;
+
+    let info = vk::ComputePipelineCreateInfo::builder()
+        .stage(comp_stage)
+        .layout(data.compute_pipeline_layout); // todo : Create compt pipeline
+
+    data.compute_pipeline = device
+        .create_compute_pipelines(vk::PipelineCache::null(), &[info], None)?
+        .0[0];
+
+    device.destroy_shader_module(comp_shader_module, None);
 
     Ok(())
 }

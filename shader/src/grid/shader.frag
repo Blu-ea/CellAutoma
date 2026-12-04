@@ -37,4 +37,3 @@ void main() {
         outColor = subcell_colour;
     else outColor = vec4(0);
 }
-

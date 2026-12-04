@@ -8,7 +8,7 @@
 )]
 
 use anyhow::{anyhow, Result};
-use cgmath::{Deg, Point3, point3, vec3};
+use cgmath::{point3, vec3, Deg, Point3};
 use log::*;
 use thiserror::Error;
 
@@ -17,19 +17,13 @@ use winit::window::Window;
 use vulkanalia::loader::{LibloadingLoader, LIBRARY};
 use vulkanalia::prelude::v1_0::*;
 use vulkanalia::vk::{
-    CommandBufferLevel,
-    CommandPoolCreateInfo,
-    InputChainStruct,
-    KhrSurfaceExtensionInstanceCommands,
+    CommandBufferLevel, CommandPoolCreateInfo, KhrSurfaceExtensionInstanceCommands,
     KhrSwapchainExtensionDeviceCommands,
-    StringArray,
 };
-use vulkanalia::{window as vk_window, Version};
+use vulkanalia::window as vk_window;
 
-use std::collections::HashSet;
 use std::ptr::copy_nonoverlapping as memcpy;
 use std::time::Instant;
-
 
 /// Our Vulkan app.
 #[derive(Clone, Debug)]
@@ -54,21 +48,26 @@ impl App {
         let entry = Entry::new(loader).map_err(|b| anyhow!("{}", b))?;
         let mut data = AppData::default();
         let instance = create_instance(window, &entry, &mut data)?;
+        log::info!("Instance build : Version {}", instance.version());
         data.surface = vk_window::create_surface(&instance, &window, &window)?;
         pick_physical_device(&instance, &mut data)?;
         let device = create_logical_device(&entry, &instance, &mut data)?;
+        log::debug!("Device features : {:?}", device.extensions());
         create_swapchain(window, &instance, &device, &mut data)?;
         create_swapchain_image_views(&device, &mut data)?;
         create_render_pass(&instance, &device, &mut data)?;
+        create_compute_descriptor_set_layout(&device, &mut data)?;
         create_descriptor_set_layout(&device, &mut data)?;
-        create_pipeline(&device, &mut data)?;
-        create_grid_pipeline(&device, &mut data)?;
+        create_pipeline_all(&device, &mut data)?;
         create_framebuffers(&device, &mut data)?;
         create_command_pool(&instance, &device, &mut data)?;
         create_vertex_buffer(&instance, &device, &mut data)?;
+        create_compute_buffer(&instance, &device, &mut data)?;
         create_uniform_buffers(&instance, &device, &mut data)?;
         create_descriptor_pool(&device, &mut data)?;
-        create_descriptor_sets(&device, &mut data)?;
+        create_compute_descriptor_pool(&device, &mut data)?;
+        allocate_descriptor_sets(&device, &mut data)?;
+        allocate_compute_descriptor_set(&device, &mut data)?;
         create_command_buffers(&device, &mut data)?;
         create_sync_objects(&device, &mut data)?;
         let camera = CameraData::default();
@@ -158,7 +157,6 @@ impl App {
 
         self.frame = (self.frame + 1) % MAX_FRAMES_IN_FLIGHT;
         Ok(())
-
     }
 
     pub unsafe fn recreate_swapchain(&mut self, window: &Window) -> Result<()> {
@@ -167,12 +165,11 @@ impl App {
         create_swapchain(window, &self.instance, &self.device, &mut self.data)?;
         create_swapchain_image_views(&self.device, &mut self.data)?;
         create_render_pass(&self.instance, &self.device, &mut self.data)?;
-        create_pipeline(&self.device, &mut self.data)?;
-        create_grid_pipeline(&self.device, &mut self.data)?;
+        create_pipeline_all(&self.device, &mut self.data)?;
         create_framebuffers(&self.device, &mut self.data)?;
         create_uniform_buffers(&self.instance, &self.device, &mut self.data)?;
         create_descriptor_pool(&self.device, &mut self.data)?;
-        create_descriptor_sets(&self.device, &mut self.data)?;
+        allocate_descriptor_sets(&self.device, &mut self.data)?;
         create_command_buffers(&self.device, &mut self.data)?;
         self.data
             .images_in_flight
@@ -233,7 +230,10 @@ impl App {
             .free_command_buffers(self.data.command_pool, &self.data.command_buffers);
         self.device.destroy_pipeline(self.data.pipeline, None);
         self.device.destroy_pipeline(self.data.grid_pipeline, None);
-        self.device.destroy_pipeline_layout(self.data.pipeline_layout, None);
+        self.device
+            .destroy_pipeline(self.data.compute_pipeline, None);
+        self.device
+            .destroy_pipeline_layout(self.data.pipeline_layout, None);
         self.device.destroy_render_pass(self.data.render_pass, None);
         self.data
             .swapchain_image_views
@@ -245,37 +245,42 @@ impl App {
     unsafe fn update_uniform_buffer(&mut self, image_index: usize) -> Result<()> {
         let time = self.start.elapsed().as_secs_f32();
 
-        let model = Mat4::from_axis_angle(
-            vec3(0.0, 0.0, 1.0),
-            Deg(50.0) * time
-        );
+        let model = Mat4::from_axis_angle(vec3(0.0, 0.0, 1.0), Deg(50.0) * time);
         let yaw = self.camera.yaw as f32;
         let pitch = self.camera.pitch as f32;
         let height_acceleration = self.camera.pos.z;
         let pan_speed = 0.0005;
 
-        if self.control.up { self.camera.pos.z += 0.001; }
-        if self.control.down { self.camera.pos.z -= 0.001; }
+        if self.control.up {
+            self.camera.pos.z += 0.001;
+        }
+        if self.control.down {
+            self.camera.pos.z -= 0.001;
+        }
         self.camera.pos.z = self.camera.pos.z.max(1.5);
 
-        if self.control.forward { self.camera.pos.y += pan_speed * height_acceleration; }
-        if self.control.back { self.camera.pos.y -= pan_speed * height_acceleration; }
-        if self.control.right { self.camera.pos.x += pan_speed * height_acceleration; }
-        if self.control.left { self.camera.pos.x -= pan_speed * height_acceleration; }
+        if self.control.forward {
+            self.camera.pos.y += pan_speed * height_acceleration;
+        }
+        if self.control.back {
+            self.camera.pos.y -= pan_speed * height_acceleration;
+        }
+        if self.control.right {
+            self.camera.pos.x += pan_speed * height_acceleration;
+        }
+        if self.control.left {
+            self.camera.pos.x -= pan_speed * height_acceleration;
+        }
 
         let position = self.camera.pos;
         let direction = point3(
-            position.x ,
-            position.y ,
+            position.x, position.y, // 0.0,
             // 0.0,
-            // 0.0,
-
-            0.0
-            // position.z
+            0.0, // position.z
         );
         let view = Mat4::look_at_rh(
-            position, // Position
-            direction, // Direction
+            position,            // Position
+            direction,           // Direction
             vec3(0.0, 1.0, 0.0), // Up side
         );
         let mut proj = cgmath::perspective(
@@ -294,7 +299,12 @@ impl App {
         proj = VULKAN_CORRECTION * proj;
         proj[1][1] *= -1.0; // the y access is inverted by cgmath since it was created for opengl // Mouse motion, invert up down axis
 
-        let ubo = UniformBufferObject { model, view, proj, cam_pos: position};
+        let ubo = UniformBufferObject {
+            model,
+            view,
+            proj,
+            cam_pos: position,
+        };
 
         let memory = self.device.map_memory(
             self.data.uniform_buffers_memory[image_index],
@@ -314,24 +324,27 @@ impl App {
 #[derive(Clone, Debug, Default)]
 pub struct AppData {
     // Connection between Vulkan and the Window
-    surface: vk::SurfaceKHR,
+    pub surface: vk::SurfaceKHR,
     // Represent the gpu used
     pub physical_device: vk::PhysicalDevice,
     // Interface for the real queue
-    graphics_queue: vk::Queue,
+    pub graphics_queue: vk::Queue,
 
-    present_queue: vk::Queue,
+    pub present_queue: vk::Queue,
     // SwapChain is used for frame buffering and more
-    swapchain_format: vk::Format,
+    pub swapchain_format: vk::Format,
     pub swapchain_extent: vk::Extent2D,
-    swapchain: vk::SwapchainKHR,
+    pub swapchain: vk::SwapchainKHR,
     pub swapchain_images: Vec<vk::Image>,
     // describe how to access and witch part to access of the image.
-    swapchain_image_views: Vec<vk::ImageView>,
+    pub swapchain_image_views: Vec<vk::ImageView>,
 
     pub render_pass: vk::RenderPass,
     pub descriptor_set_layout: vk::DescriptorSetLayout,
+    pub compute_descriptor_set_layout: vk::DescriptorSetLayout,
+
     pub pipeline_layout: vk::PipelineLayout,
+    pub compute_pipeline_layout: vk::PipelineLayout,
 
     // The Actual Pipeline !!
     pub pipeline: vk::Pipeline,
@@ -339,9 +352,11 @@ pub struct AppData {
     // The Actual Pipeline !!
     pub grid_pipeline: vk::Pipeline,
 
-    framebuffers: Vec<vk::Framebuffer>,
-    command_pool: vk::CommandPool,
-    command_buffers: Vec<vk::CommandBuffer>,
+    pub compute_pipeline: vk::Pipeline,
+
+    pub framebuffers: Vec<vk::Framebuffer>,
+    pub command_pool: vk::CommandPool,
+    pub command_buffers: Vec<vk::CommandBuffer>,
     // this is a semaphore used for the processing of the images in the swap chain (a vector size MAX_FRAMES_IN_FLIGHT)
     image_available_semaphores: Vec<vk::Semaphore>,
     render_finished_semaphores: Vec<vk::Semaphore>,
@@ -354,6 +369,9 @@ pub struct AppData {
     pub vertex_buffer: vk::Buffer,
     pub vertex_buffer_memory: vk::DeviceMemory,
 
+    pub compt_buffer_memory_in: vk::DeviceMemory,
+    pub compt_buffer_memory_out: vk::DeviceMemory,
+
     pub index_buffer: vk::Buffer,
     pub index_buffer_memory: vk::DeviceMemory,
 
@@ -361,6 +379,11 @@ pub struct AppData {
     pub uniform_buffers_memory: Vec<vk::DeviceMemory>,
     pub descriptor_pool: vk::DescriptorPool,
     pub descriptor_sets: Vec<vk::DescriptorSet>,
+
+    pub compute_descriptor_set: vk::DescriptorSet,
+    pub compute_in_buffer: vk::Buffer,
+    pub compute_out_buffer: vk::Buffer,
+    pub compute_descriptor_pool: vk::DescriptorPool,
 }
 
 #[derive(Clone, Debug)]
@@ -373,8 +396,8 @@ impl Default for CameraData {
     fn default() -> Self {
         Self {
             yaw: 0.0,
-            pitch: 0.0, 
-            pos: point3(0.0, 0.0, 10.0) 
+            pitch: 0.0,
+            pos: point3(0.0, 0.0, 10.0),
         }
     }
 }
@@ -388,86 +411,10 @@ pub struct ControlData {
     pub right: bool,
     pub forward: bool,
     pub back: bool,
-
 }
 
-/// Whether the validation layers should be enabled.
-const VALIDATION_ENABLED: bool = cfg!(debug_assertions); // TODO : Change this to true when the package is updated
-/// The name of the validation layers.
-const VALIDATION_LAYER: vk::ExtensionName =
-    vk::ExtensionName::from_bytes(b"VK_LAYER_KHRONOS_validation");
-
-const PORTABILITY_MACOS_VERSION: Version = Version::new(1, 3, 216);
-
-const DEVICE_EXTENSIONS: &[vk::ExtensionName] = &[
-    vk::KHR_SWAPCHAIN_EXTENSION.name,
-    vk::EXT_ROBUSTNESS2_EXTENSION.name,
-    vk::EXT_PIPELINE_ROBUSTNESS_EXTENSION.name,
-];
 // Define the MAX number of preview frames
 const MAX_FRAMES_IN_FLIGHT: usize = 2;
-
-unsafe fn create_instance(window: &Window, entry: &Entry, data: &mut AppData) -> Result<Instance> {
-    // Application Info
-
-    let application_info = vk::ApplicationInfo::builder()
-        .application_name(b"Vulkan Tutorial\0")
-        .application_version(vk::make_version(1, 0, 0))
-        .engine_name(b"No Engine\0")
-        .engine_version(vk::make_version(1, 0, 0))
-        .api_version(vk::make_version(1, 0, 0));
-
-    // Layers
-
-    let available_layers = entry
-        .enumerate_instance_layer_properties()?
-        .iter()
-        .map(|l| l.layer_name)
-        .collect::<HashSet<_>>();
-
-    if VALIDATION_ENABLED && !available_layers.contains(&VALIDATION_LAYER) {
-        return Err(anyhow!("Validation layer requested but not supported."));
-    }
-
-    let layers = if VALIDATION_ENABLED {
-        vec![VALIDATION_LAYER.as_ptr()]
-    } else {
-        Vec::new()
-    };
-
-    // Extensions
-
-    let mut extensions = vk_window::get_required_instance_extensions(window)
-        .iter()
-        .map(|e| e.as_ptr())
-        .collect::<Vec<_>>();
-
-    extensions.push(
-        vk::KHR_GET_PHYSICAL_DEVICE_PROPERTIES2_EXTENSION.name.as_ptr(),
-    );
-    // Required by Vulkan SDK on macOS since 1.3.216.
-    let flags = if cfg!(target_os = "macos") && entry.version()? >= PORTABILITY_MACOS_VERSION {
-        info!("Enabling extensions for macOS portability.");
-        extensions.push(vk::KHR_PORTABILITY_ENUMERATION_EXTENSION.name.as_ptr());
-        vk::InstanceCreateFlags::ENUMERATE_PORTABILITY_KHR
-    } else {
-        vk::InstanceCreateFlags::empty()
-    };
-
-    if VALIDATION_ENABLED {
-        extensions.push(vk::EXT_DEBUG_UTILS_EXTENSION.name.as_ptr());
-    }
-
-    // Create
-
-    let info = vk::InstanceCreateInfo::builder()
-        .application_info(&application_info)
-        .enabled_layer_names(&layers)
-        .enabled_extension_names(&extensions)
-        .flags(flags);
-
-    Ok(entry.create_instance(&info, None)?)
-}
 
 ///////////////////////////////////////
 ///////////////////////////////////////
@@ -482,7 +429,8 @@ unsafe fn pick_physical_device(instance: &Instance, data: &mut AppData) -> Resul
         if let Err(error) = check_physical_device(instance, data, physical_device) {
             log::warn!(
                 "Skipping physical device (`{}`): {}",
-                properties.device_name, error
+                properties.device_name,
+                error
             );
         } else {
             info!("Selected physical devide (`{}`)", properties.device_name);
@@ -505,44 +453,25 @@ unsafe fn check_physical_device(
 
     let support = SwapchainSupport::get(instance, data, physical_device)?; // need to be done after the extension check
     if support.formats.is_empty() || support.present_modes.is_empty() {
-        return Err(anyhow!(SuitabilityError("Insufficient swapchain support.".to_string())));
+        return Err(anyhow!(SuitabilityError(
+            "Insufficient swapchain support.".to_string()
+        )));
     }
 
     Ok(())
-}
-
-unsafe fn check_physical_device_extensions(
-    instance: &Instance,
-    physical_device: vk::PhysicalDevice,
-) -> Result<()> {
-    let extensions = instance
-        .enumerate_device_extension_properties(physical_device, None)?
-        .iter()
-        .map(|e| e.extension_name)
-        .collect::<HashSet<_>>();
-    if DEVICE_EXTENSIONS.iter().all(|e| extensions.contains(e)) {
-        Ok(())
-    } else {
-        let missing_extensions = DEVICE_EXTENSIONS.iter()
-            .filter(|e| !extensions.contains(e))
-            .collect::<Vec<_>>();
-        Err(anyhow!(SuitabilityError(
-            format!("Missing required device extensions.{:?}", missing_extensions)
-        )))
-    }
 }
 
 ///////////////////////////////////////
 ///////////////////////////////////////
 
 #[derive(Copy, Clone, Debug)]
-struct QueueFamilyIndices {
-    graphics: u32,
-    present: u32,
+pub struct QueueFamilyIndices {
+    pub graphics: u32,
+    pub present: u32,
 }
 
 impl QueueFamilyIndices {
-    unsafe fn get(
+    pub unsafe fn get(
         instance: &Instance,
         data: &AppData,
         physical_device: vk::PhysicalDevice,
@@ -556,7 +485,7 @@ impl QueueFamilyIndices {
             })
             .map(|i| i as u32);
         let mut present = None;
-        for (index, properties) in properties.iter().enumerate() {
+        for (index, _properties) in properties.iter().enumerate() {
             if instance.get_physical_device_surface_support_khr(
                 physical_device,
                 index as u32,
@@ -580,80 +509,19 @@ impl QueueFamilyIndices {
 /// Logical Device ////////////////////
 ///////////////////////////////////////
 
-unsafe fn create_logical_device(
-    entry: &Entry,
-    instance: &Instance,
-    data: &mut AppData,
-) -> Result<Device> {
-    let indices = QueueFamilyIndices::get(instance, data, data.physical_device)?;
-
-    let mut unique_indices = HashSet::new();
-    unique_indices.insert(indices.graphics);
-    unique_indices.insert(indices.present);
-
-    let queue_priorities = &[1.0];
-    let queue_infos = unique_indices
-        .iter()
-        .map(|i| {
-            vk::DeviceQueueCreateInfo::builder()
-                .queue_family_index(*i)
-                .queue_priorities(queue_priorities)
-        })
-        .collect::<Vec<_>>();
-
-    let layers = if VALIDATION_ENABLED {
-        vec![VALIDATION_LAYER.as_ptr()]
-    } else {
-        vec![]
-    };
-
-    let mut extensions = DEVICE_EXTENSIONS
-        .iter()
-        .map(|n| n.as_ptr())
-        .collect::<Vec<_>>();
-    // Required by Vulkan SDK on macOS since 1.3.216.
-    if cfg!(target_os = "macos") && entry.version()? >= PORTABILITY_MACOS_VERSION {
-        extensions.push(vk::KHR_PORTABILITY_SUBSET_EXTENSION.name.as_ptr());
-    }
-    let feature1 = vk::PhysicalDeviceFeatures::builder()
-        .geometry_shader(true);
-    let mut robustness2_feature = vk::PhysicalDeviceRobustness2FeaturesEXT::builder()
-        .null_descriptor(true);
-    let mut pipeline_robustness_feature = vk::PhysicalDevicePipelineRobustnessFeatures::builder()
-        .pipeline_robustness(true);
-    let mut features2 = vk::PhysicalDeviceFeatures2::builder()
-        .features(feature1)
-        .push_next(&mut pipeline_robustness_feature)
-        .push_next(&mut robustness2_feature);   
-
-    let test = vk::PhysicalDeviceFeatures2::builder().s_type();
-
-    let mut info = vk::DeviceCreateInfo::builder()
-        .queue_create_infos(&queue_infos)
-        .enabled_extension_names(&extensions)
-        .push_next(&mut features2);
-    info.enabled_layer_count = 0;
-
-    let device = instance.create_device(data.physical_device, &info, None)?;
-    data.graphics_queue = device.get_device_queue(indices.graphics, 0);
-    data.present_queue = device.get_device_queue(indices.present, 0);
-
-    Ok(device)
-}
-
 ///////////////////////////////////////
 /// SwapChain /////////////////////////
 ///////////////////////////////////////
 
 #[derive(Clone, Debug)]
-struct SwapchainSupport {
-    capabilities: vk::SurfaceCapabilitiesKHR,
-    formats: Vec<vk::SurfaceFormatKHR>,
-    present_modes: Vec<vk::PresentModeKHR>,
+pub struct SwapchainSupport {
+    pub capabilities: vk::SurfaceCapabilitiesKHR,
+    pub formats: Vec<vk::SurfaceFormatKHR>,
+    pub present_modes: Vec<vk::PresentModeKHR>,
 }
 
 impl SwapchainSupport {
-    unsafe fn get(
+    pub unsafe fn get(
         instance: &Instance,
         data: &AppData,
         physical_device: vk::PhysicalDevice,
@@ -669,137 +537,25 @@ impl SwapchainSupport {
     }
 }
 
-unsafe fn create_swapchain(
-    window: &Window,
-    instance: &Instance,
-    device: &Device,
-    data: &mut AppData,
-) -> Result<()> {
-    let indices = QueueFamilyIndices::get(instance, data, data.physical_device)?;
-    let support = SwapchainSupport::get(instance, data, data.physical_device)?;
-
-    let surface_format = get_swapchain_surface_format(&support.formats);
-    let present_mode = get_swapchain_present_mode(&support.present_modes);
-    let extent = get_swapchain_extent(window, support.capabilities);
-
-    let mut image_count = support.capabilities.min_image_count + 1;
-    if support.capabilities.max_image_count != 0
-        && image_count > support.capabilities.max_image_count
-    {
-        image_count = support.capabilities.max_image_count;
-    }
-    let mut queue_family_indices = vec![];
-    let image_sharing_mode = if indices.graphics != indices.present {
-        queue_family_indices.push(indices.graphics);
-        queue_family_indices.push(indices.present);
-        vk::SharingMode::CONCURRENT
-    } else {
-        vk::SharingMode::EXCLUSIVE
-    };
-    let info = vk::SwapchainCreateInfoKHR::builder()
-        .surface(data.surface)
-        .min_image_count(image_count)
-        .image_format(surface_format.format)
-        .image_color_space(surface_format.color_space)
-        .image_extent(extent)
-        .image_array_layers(1)
-        .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
-        .image_sharing_mode(image_sharing_mode)
-        .queue_family_indices(&queue_family_indices)
-        .pre_transform(support.capabilities.current_transform)
-        .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE) // Tell you that the alpha should or not blend with the backgound
-        .present_mode(present_mode)
-        .clipped(true) // Permit the clipping of the pixel when they are hidden (May broke the gol, To see)
-        .old_swapchain(vk::SwapchainKHR::null()); // Permit the recreation of the swap chain when resizing the window.
-
-    data.swapchain = device.create_swapchain_khr(&info, None)?;
-    data.swapchain_images = device.get_swapchain_images_khr(data.swapchain)?;
-    data.swapchain_format = surface_format.format;
-    data.swapchain_extent = extent;
-    Ok(())
-}
-
-fn get_swapchain_surface_format(formats: &[vk::SurfaceFormatKHR]) -> vk::SurfaceFormatKHR {
-    formats
-        .iter()
-        .cloned()
-        .find(|f| {
-            f.format == vk::Format::B8G8R8A8_SRGB
-                && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR
-        })
-        .unwrap_or_else(|| formats[0])
-}
-
-// FIFO -> 3 max buffer frame, will render clean, but will wait if the buffer is full (can introduce input delay since the program is paused)
-// MAILBOX -> Same as FIFO, but the program doesn't stop, and continue rendering by replacing the last frame (Cause a greater energy consomation)
-fn get_swapchain_present_mode(present_modes: &[vk::PresentModeKHR]) -> vk::PresentModeKHR {
-    present_modes
-        .iter()
-        .cloned()
-        .find(|m| *m == vk::PresentModeKHR::MAILBOX)
-        .unwrap_or(vk::PresentModeKHR::FIFO)
-}
-
-fn get_swapchain_extent(window: &Window, capabilities: vk::SurfaceCapabilitiesKHR) -> vk::Extent2D {
-    if capabilities.current_extent.width != u32::MAX {
-        capabilities.current_extent
-    } else {
-        vk::Extent2D::builder()
-            .width(window.inner_size().width.clamp(
-                capabilities.min_image_extent.width,
-                capabilities.max_image_extent.width,
-            ))
-            .height(window.inner_size().height.clamp(
-                capabilities.min_image_extent.height,
-                capabilities.max_image_extent.height,
-            ))
-            .build()
-    }
-}
-
-unsafe fn create_swapchain_image_views(device: &Device, data: &mut AppData) -> Result<()> {
-    data.swapchain_image_views = data
-        .swapchain_images
-        .iter()
-        .map(|i| {
-            let components = vk::ComponentMapping::builder()
-                .r(vk::ComponentSwizzle::IDENTITY)
-                .g(vk::ComponentSwizzle::IDENTITY)
-                .b(vk::ComponentSwizzle::IDENTITY)
-                .a(vk::ComponentSwizzle::IDENTITY);
-
-            let subresource_range = vk::ImageSubresourceRange::builder()
-                .aspect_mask(vk::ImageAspectFlags::COLOR)
-                .base_mip_level(0)
-                .level_count(1)
-                .base_array_layer(0)
-                .layer_count(1);
-
-            let info = vk::ImageViewCreateInfo::builder()
-                .image(*i)
-                .view_type(vk::ImageViewType::_2D)
-                .format(data.swapchain_format)
-                .components(components)
-                .subresource_range(subresource_range);
-
-            device.create_image_view(&info, None)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    Ok(())
-}
-
+use crate::vulkan::cmd::create_command_buffers;
+use crate::vulkan::compute_descriptor::{
+    allocate_compute_descriptor_set, create_compute_descriptor_pool,
+    create_compute_descriptor_set_layout,
+};
+use crate::vulkan::init_app::{
+    check_physical_device_extensions, create_instance, create_logical_device,
+};
 ///////////////////////////////////////
+use crate::vulkan::obj::{
+    create_compute_buffer, create_uniform_buffers, create_vertex_buffer, Mat4, UniformBufferObject,
+};
 /// Pipeline //////////////////////////
 ///////////////////////////////////////
-
-use crate::vulkan::pipeline::{create_grid_pipeline, create_pipeline};
-use crate::vulkan::obj::{
-    VERTICES, Mat4, UniformBufferObject, create_uniform_buffers, create_vertex_buffer,
-};
+use crate::vulkan::pipeline::create_pipeline_all;
+use crate::vulkan::swapchain::{create_swapchain, create_swapchain_image_views};
 
 unsafe fn create_render_pass(
-    instance: &Instance,
+    _instance: &Instance,
     device: &Device,
     data: &mut AppData,
 ) -> Result<()> {
@@ -875,76 +631,10 @@ unsafe fn create_command_pool(
     let indices = QueueFamilyIndices::get(instance, data, data.physical_device)?;
 
     let info = CommandPoolCreateInfo::builder()
-        .flags(vk::CommandPoolCreateFlags::empty())
+        .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER)
         .queue_family_index(indices.graphics);
 
     data.command_pool = device.create_command_pool(&info, None)?;
-
-    Ok(())
-}
-
-unsafe fn create_command_buffers(device: &Device, data: &mut AppData) -> Result<()> {
-    let allocate_info = vk::CommandBufferAllocateInfo::builder()
-        .command_pool(data.command_pool)
-        .level(vk::CommandBufferLevel::PRIMARY)
-        .command_buffer_count(data.framebuffers.len() as u32);
-
-    data.command_buffers = device.allocate_command_buffers(&allocate_info)?;
-
-    // Creation of command ?
-    for (i, command_buffer) in data.command_buffers.iter().enumerate() {
-        let inheritance = vk::CommandBufferInheritanceInfo::builder();
-        let info = vk::CommandBufferBeginInfo::builder()
-            .flags(vk::CommandBufferUsageFlags::empty()) // Optional.
-            .inheritance_info(&inheritance); // Optional. only for CommandBufferLevel::SECONDARY
-
-        device.begin_command_buffer(*command_buffer, &info)?;
-        // Render Pass
-        let render_area = vk::Rect2D::builder()
-            .offset(vk::Offset2D::default())
-            .extent(data.swapchain_extent);
-        let color_clear_value = vk::ClearValue {
-            color: vk::ClearColorValue {
-                float32: [0.0, 0.0, 0.0, 1.0],
-            },
-        };
-        let clear_values = &[color_clear_value];
-        let info = vk::RenderPassBeginInfo::builder()
-            .render_pass(data.render_pass)
-            .framebuffer(data.framebuffers[i])
-            .render_area(render_area)
-            .clear_values(clear_values);
-        device.cmd_begin_render_pass(*command_buffer, &info, vk::SubpassContents::INLINE);
-
-        {
-            // Now draw the grid with its own pipeline
-            device.cmd_bind_pipeline(*command_buffer, vk::PipelineBindPoint::GRAPHICS, data.grid_pipeline);
-            device.cmd_bind_descriptor_sets(
-                *command_buffer,
-                vk::PipelineBindPoint::GRAPHICS,
-                data.pipeline_layout,
-                0,
-                &[data.descriptor_sets[i]],
-                &[],
-            );
-            device.cmd_draw(*command_buffer, 4, 1, 0, 0);
-        }
-        {
-            device.cmd_bind_pipeline(*command_buffer, vk::PipelineBindPoint::GRAPHICS, data.pipeline);
-            device.cmd_bind_vertex_buffers(*command_buffer, 0, &[data.vertex_buffer], &[0]);
-            device.cmd_bind_descriptor_sets(
-                *command_buffer,
-                vk::PipelineBindPoint::GRAPHICS,
-                data.pipeline_layout,
-                0,
-                &[data.descriptor_sets[i]],
-                &[],
-            );
-            device.cmd_draw(*command_buffer, VERTICES.len() as u32, 1, 0, 0);
-        }
-        device.cmd_end_render_pass(*command_buffer);
-        device.end_command_buffer(*command_buffer)?;
-    }
 
     Ok(())
 }
@@ -1086,9 +776,7 @@ unsafe fn create_descriptor_pool(device: &Device, data: &mut AppData) -> Result<
     Ok(())
 }
 
-unsafe fn create_descriptor_sets(device: &Device, data: &mut AppData) -> Result<()> {
-    // Allocate
-
+unsafe fn allocate_descriptor_sets(device: &Device, data: &mut AppData) -> Result<()> {
     let layouts = vec![data.descriptor_set_layout; data.swapchain_images.len()];
     let info = vk::DescriptorSetAllocateInfo::builder()
         .descriptor_pool(data.descriptor_pool)

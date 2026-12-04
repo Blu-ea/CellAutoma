@@ -1,0 +1,74 @@
+#version 430
+/**
+    Build In var : <https://wikis.khronos.org/opengl/Compute_Shader#Inputs>
+*/
+
+// #extension GL_EXT_shader_8bit_storage : enable
+// #extension GL_EXT_shader_explicit_arithmetic_types_int8 : enable
+
+// struct t_rule {
+//     uint8_t cellID;
+//     uint8_t min;
+//     uint8_t max;
+//     uint8_t next_state;
+//     uint8_t look_for_start;
+//     uint8_t look_for_lenght;
+// };
+
+// layout (std430, binding=0) buffer readonly RulesBuffer {
+//     uint ruleCount;
+//     t_rule rules[];
+//     uint8_t look_for_list[];
+// };
+
+// layout(local_size_x = 1) in;
+
+// layout(std430, binding = 0) readonly buffer currentStates {
+//     vec2 cell_state[];
+// };
+
+// layout(std430, binding = 1) buffer   newStates {
+//     vec2 new_state[];
+// };
+
+
+// void main() {
+//     // int i = 0;
+//     // while
+//     // if (gl_GlobalInvocationID.x >= cell_state.length()) return;
+
+//     // if ( cell_state[gl_GlobalInvocationID.x] == 1) {
+//     //     new_state[gl_GlobalInvocationID.x] = 2;
+//     // } else {
+//     //     new_state[gl_GlobalInvocationID.x] = 1;
+//     // }
+//     for (int i = 0; i < 5; i++ )
+//         {
+//         new_state[i] = cell_state[i] + vec2(1,1);
+//     }
+// }
+
+layout(local_size_x = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer CurrentStates {
+    float cell_state[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer NewStates {
+    float new_state[];
+};
+
+const int STRIDE = 5; // x, y, r, g, b
+
+void main() {
+    int count = cell_state.length() / STRIDE;
+
+    for (int i = 0; i < count; i++) {
+        int v = i * STRIDE;
+        new_state[v + 0] = cell_state[v + 0] + 1;
+        new_state[v + 1] = cell_state[v + 1] + 1;
+        new_state[v + 2] = cell_state[v + 2];
+        new_state[v + 3] = cell_state[v + 3];
+        new_state[v + 4] = cell_state[v + 4];
+    }
+}
