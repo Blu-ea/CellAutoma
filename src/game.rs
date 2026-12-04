@@ -13,7 +13,7 @@ pub struct Map {
 impl Map {
     fn default(default_cell: CellID) -> Map {
         Map {
-            data: HashMap::default(),
+            data: HashMap::default(), // TODO : change to a BTreeMap (Probably faster to get range if need to get a big range) | Look for arena allocator ?
             default_cell,
         }
     }
@@ -28,8 +28,9 @@ impl Map {
     pub fn set(&mut self, x: i16, y: i16, cell_type: CellID) {
         if cell_type == self.default_cell {
             self.data.remove(&(x, y));
+        } else {
+            self.data.insert((x, y), cell_type);
         }
-        self.data.insert((x, y), cell_type);
     }
 
     pub fn get_around(&self, x: i16, y: i16) -> [CellID; 8] {
@@ -47,21 +48,13 @@ impl Map {
         ret_list
     }
 
-    /**
-     * Return a copi off all the current Not default cell
-     */
     pub fn get_all_cell(&self) -> Vec<(i16, i16)> {
-        self.data
-            .keys()
-            .filter(|cell| self.get(cell.0, cell.1) != self.default_cell)
-            .copied()
-            .collect()
+        self.data.keys().copied().collect()
     }
 
-    pub fn display_term(&self, x: i16, y: i16, rangeX: i16, rangeY: i16) {
-
-        for m in y - rangeY..y + rangeY {
-            for n in x - rangeX..x + rangeX {
+    pub fn display_term(&self, x: i16, y: i16, range_x: i16, range_y: i16) {
+        for m in y - range_y..y + range_y {
+            for n in x - range_x..x + range_x {
                 let id = self.get(n, m);
                 if id == 0 {
                     print!("\x1b[100m  ");
@@ -120,7 +113,8 @@ impl Context {
             proximity_counter.entry((n, m)).or_default();
             for &(ox, oy) in offsets.iter() {
                 // let inner_map: &mut HashMap<CellID, u8> = proximity_counter.entry((n+ox, m+oy)).or_default();
-                let inner_map: &mut [u8; CELL_ID_MAX] = proximity_counter.entry((n + ox, m + oy)).or_default();
+                let inner_map: &mut [u8; CELL_ID_MAX] =
+                    proximity_counter.entry((n + ox, m + oy)).or_default();
                 inner_map[cell_type as usize] += 1;
             }
         }

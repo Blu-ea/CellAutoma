@@ -17,9 +17,11 @@ fn main() {
 
     let mut context = Context::new(config);
 
-    for n in -100..100 {
-        for m in -100..100 {
-            context.map.set(n, m, rand::random::<CellID>() % 2);
+    for n in -50..50 {
+        for m in -50..50 {
+            context
+                .map
+                .set(n, m, if rand::random::<i8>() % 2 == 0 { 1 } else { 0 });
             // context.map.set(n, m, 1);
         }
     }
