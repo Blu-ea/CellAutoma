@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::Result;
 use game_life::vulkan::r#loop::{loop_handler, AppState};
 use winit::dpi::LogicalSize;
@@ -24,7 +26,11 @@ fn main() -> Result<()> {
     };
 
     event_loop.run(move |event: Event<()>, elwt: &EventLoopWindowTarget<()>| {
-        loop_handler(&mut state, event, elwt)
+        // let now = Instant::now();
+        loop_handler(&mut state, event, elwt);
+        std::thread::sleep(Duration::new(0, 160000));
+        // println!("ms elapsed -- {:} micro sec", now.elapsed().as_micros());
+        // print!("\x1b[u");
     })?;
 
     Ok(())

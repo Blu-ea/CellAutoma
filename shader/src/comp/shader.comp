@@ -50,25 +50,51 @@
 
 layout(local_size_x = 1) in;
 
+struct cell {
+    float x;
+    float y;
+    float r;
+    float g;
+    float b;
+};
+
 layout(std430, set = 0, binding = 0) readonly buffer CurrentStates {
-    float cell_state[];
+    cell cell_state[];
 };
 
 layout(std430, set = 0, binding = 1) writeonly buffer NewStates {
-    float new_state[];
+    cell new_state[];
 };
 
 const int STRIDE = 5; // x, y, r, g, b
 
 void main() {
-    int count = cell_state.length() / STRIDE;
+    int count = cell_state.length();
 
     for (int i = 0; i < count; i++) {
-        int v = i * STRIDE;
-        new_state[v + 0] = cell_state[v + 0] + 1;
-        new_state[v + 1] = cell_state[v + 1] + 1;
-        new_state[v + 2] = cell_state[v + 2];
-        new_state[v + 3] = cell_state[v + 3];
-        new_state[v + 4] = cell_state[v + 4];
+        // new_state[v + 0] = mod(cell_state[v + 0] + .1, 100);
+        // new_state[v + 1] = mod(cell_state[v + 1] + .06, 60);
+        // new_state[i].x = cell_state[i].x + 0.1;
+        // new_state[i].y = cell_state[i].y + 0.1;
+        // new_state[i].r = 1;
+        // new_state[i].g = 1;
+        // new_state[i].b = 1;
+        float t = float(i) / count;
+        float v = 1.0 - t;
+        new_state[i] = cell(i,1,v,v,v);
     }
 }
+
+
+// Let's say a list of chunck
+// struct _chunk
+// {
+//     _cell content[];
+// };
+
+// struct _cell {
+//     uint_16 data; // A BitMask for position in the chunk and cell Type
+//     // XXXXXX YYYYYY CCCC
+//     // X, Y = 0 to 63
+//     // C = 0 to 15
+// };

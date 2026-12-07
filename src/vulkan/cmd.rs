@@ -78,6 +78,8 @@ pub unsafe fn create_command_buffers(device: &Device, data: &mut AppData) -> Res
                 vk::PipelineBindPoint::GRAPHICS,
                 data.pipeline,
             );
+            // TODO : The render buffer should read from both buffer, not only one
+            // if not, the render will show one pass out of two
             device.cmd_bind_vertex_buffers(*command_buffer, 0, &[data.compute_out_buffer], &[0]);
             device.cmd_bind_descriptor_sets(
                 *command_buffer,
@@ -87,7 +89,8 @@ pub unsafe fn create_command_buffers(device: &Device, data: &mut AppData) -> Res
                 &[data.descriptor_sets[i]],
                 &[],
             );
-            device.cmd_draw(*command_buffer, VERTICES.len() as u32, 1, 0, 0);
+            let max_amount_drawned = 100;
+            device.cmd_draw(*command_buffer, max_amount_drawned, 1, 0, 0);
         }
         device.cmd_end_render_pass(*command_buffer);
 
@@ -100,7 +103,6 @@ pub unsafe fn create_command_buffers(device: &Device, data: &mut AppData) -> Res
             &[] as &[BufferMemoryBarrier],
             &[] as &[ImageMemoryBarrier],
         );
-        // eprintln!("/!\\ There is no command bind to the compute pipeline for now /!\\");
         {
             // Compute pipeline
             device.cmd_bind_pipeline(
@@ -113,11 +115,10 @@ pub unsafe fn create_command_buffers(device: &Device, data: &mut AppData) -> Res
                 vk::PipelineBindPoint::COMPUTE,
                 data.compute_pipeline_layout,
                 0,
-                &[data.compute_descriptor_set],
+                &[data.compute_descriptor_set[i % 2]], // Swap buffer every frame
                 &[],
             );
             device.cmd_dispatch(*command_buffer, 1, 1, 1);
-            log::debug!("compute descriptor set {:?}", data.compute_descriptor_set);
             log::info!("recording dispatch for command buffer {i}");
         }
         device.end_command_buffer(*command_buffer)?;

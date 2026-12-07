@@ -61,7 +61,6 @@ impl App {
         create_pipeline_all(&device, &mut data)?;
         create_framebuffers(&device, &mut data)?;
         create_command_pool(&instance, &device, &mut data)?;
-        create_vertex_buffer(&instance, &device, &mut data)?;
         create_compute_buffer(&instance, &device, &mut data)?;
         create_uniform_buffers(&instance, &device, &mut data)?;
         create_descriptor_pool(&device, &mut data)?;
@@ -147,6 +146,7 @@ impl App {
         let changed = result == Ok(vk::SuccessCode::SUBOPTIMAL_KHR)
             || result == Err(vk::ErrorCode::OUT_OF_DATE_KHR);
         if changed || self.resized {
+            log::debug!("Changed : {changed:}, resize : {:}", self.resized);
             self.resized = false;
             self.recreate_swapchain(window)?;
         } else if let Err(e) = result {
@@ -160,6 +160,7 @@ impl App {
     }
 
     pub unsafe fn recreate_swapchain(&mut self, window: &Window) -> Result<()> {
+        log::info!("Recreating SwapChaines");
         self.device.device_wait_idle()?;
         self.destroy_swapchain();
         create_swapchain(window, &self.instance, &self.device, &mut self.data)?;
@@ -183,12 +184,20 @@ impl App {
 
         self.device
             .destroy_descriptor_set_layout(self.data.descriptor_set_layout, None);
-
-        self.device.destroy_buffer(self.data.vertex_buffer, None);
         self.device
-            .free_memory(self.data.vertex_buffer_memory, None);
+            .destroy_descriptor_set_layout(self.data.compute_descriptor_set_layout, None);
+
         self.device.destroy_buffer(self.data.index_buffer, None);
         self.device.free_memory(self.data.index_buffer_memory, None);
+
+        self.device
+            .destroy_buffer(self.data.compute_in_buffer, None);
+        self.device
+            .free_memory(self.data.compt_buffer_memory_in, None);
+        self.device
+            .destroy_buffer(self.data.compute_out_buffer, None);
+        self.device
+            .free_memory(self.data.compt_buffer_memory_out, None);
 
         self.data
             .in_flight_fences
@@ -213,6 +222,8 @@ impl App {
     unsafe fn destroy_swapchain(&mut self) {
         self.device
             .destroy_descriptor_pool(self.data.descriptor_pool, None);
+        // self.device
+        //     .destroy_descriptor_pool(self.data.compute_descriptor_pool, None);
         self.data
             .uniform_buffers
             .iter()
@@ -231,9 +242,12 @@ impl App {
         self.device.destroy_pipeline(self.data.pipeline, None);
         self.device.destroy_pipeline(self.data.grid_pipeline, None);
         self.device
+            .destroy_pipeline_layout(self.data.pipeline_layout, None);
+        self.device
             .destroy_pipeline(self.data.compute_pipeline, None);
         self.device
-            .destroy_pipeline_layout(self.data.pipeline_layout, None);
+            .destroy_pipeline_layout(self.data.compute_pipeline_layout, None);
+
         self.device.destroy_render_pass(self.data.render_pass, None);
         self.data
             .swapchain_image_views
@@ -366,9 +380,6 @@ pub struct AppData {
     // that is just a kinda of ref to the content of in_flight_fence
     images_in_flight: Vec<vk::Fence>,
 
-    pub vertex_buffer: vk::Buffer,
-    pub vertex_buffer_memory: vk::DeviceMemory,
-
     pub compt_buffer_memory_in: vk::DeviceMemory,
     pub compt_buffer_memory_out: vk::DeviceMemory,
 
@@ -380,7 +391,7 @@ pub struct AppData {
     pub descriptor_pool: vk::DescriptorPool,
     pub descriptor_sets: Vec<vk::DescriptorSet>,
 
-    pub compute_descriptor_set: vk::DescriptorSet,
+    pub compute_descriptor_set: Vec<vk::DescriptorSet>,
     pub compute_in_buffer: vk::Buffer,
     pub compute_out_buffer: vk::Buffer,
     pub compute_descriptor_pool: vk::DescriptorPool,
@@ -547,7 +558,7 @@ use crate::vulkan::init_app::{
 };
 ///////////////////////////////////////
 use crate::vulkan::obj::{
-    create_compute_buffer, create_uniform_buffers, create_vertex_buffer, Mat4, UniformBufferObject,
+    create_compute_buffer, create_uniform_buffers, Mat4, UniformBufferObject,
 };
 /// Pipeline //////////////////////////
 ///////////////////////////////////////

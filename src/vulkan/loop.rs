@@ -70,6 +70,7 @@ pub fn loop_handler(state: &mut AppState, event: Event<()>, elwt: &EventLoopWind
             event: WindowEvent::Resized(size),
             ..
         } => {
+            log::debug!("size {:?}", event);
             if size.width == 0 || size.height == 0 {
                 state.minimized = true;
             } else {
