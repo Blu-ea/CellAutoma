@@ -183,6 +183,8 @@ impl App {
         self.destroy_swapchain();
 
         self.device
+            .destroy_descriptor_pool(self.data.compute_descriptor_pool, None);
+        self.device
             .destroy_descriptor_set_layout(self.data.descriptor_set_layout, None);
         self.device
             .destroy_descriptor_set_layout(self.data.compute_descriptor_set_layout, None);
@@ -389,12 +391,12 @@ pub struct AppData {
     pub uniform_buffers: Vec<vk::Buffer>,
     pub uniform_buffers_memory: Vec<vk::DeviceMemory>,
     pub descriptor_pool: vk::DescriptorPool,
-    pub descriptor_sets: Vec<vk::DescriptorSet>,
+    pub descriptor_sets: Vec<vk::DescriptorSet>, // is implicitly freed when we free the pool
 
-    pub compute_descriptor_set: Vec<vk::DescriptorSet>,
     pub compute_in_buffer: vk::Buffer,
     pub compute_out_buffer: vk::Buffer,
     pub compute_descriptor_pool: vk::DescriptorPool,
+    pub compute_descriptor_set: Vec<vk::DescriptorSet>, // is implicitly freed when we free the pool
 }
 
 #[derive(Clone, Debug)]
