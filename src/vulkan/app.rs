@@ -61,7 +61,7 @@ impl App {
         create_pipeline_all(&device, &mut data)?;
         create_framebuffers(&device, &mut data)?;
         create_command_pool(&instance, &device, &mut data)?;
-        create_compute_buffer(&instance, &device, &mut data)?;
+        init_compt_buffers(&instance, &device, &mut data)?;
         create_uniform_buffers(&instance, &device, &mut data)?;
         create_descriptor_pool(&device, &mut data)?;
         create_compute_descriptor_pool(&device, &mut data)?;
@@ -193,13 +193,11 @@ impl App {
         self.device.free_memory(self.data.index_buffer_memory, None);
 
         self.device
-            .destroy_buffer(self.data.compute_in_buffer, None);
+            .destroy_buffer(self.data.compute_buffer_one, None);
         self.device
-            .free_memory(self.data.compt_buffer_memory_in, None);
+            .destroy_buffer(self.data.compute_buffer_two, None);
         self.device
-            .destroy_buffer(self.data.compute_out_buffer, None);
-        self.device
-            .free_memory(self.data.compt_buffer_memory_out, None);
+            .free_memory(self.data.compute_device_memory, None);
 
         self.data
             .in_flight_fences
@@ -382,9 +380,6 @@ pub struct AppData {
     // that is just a kinda of ref to the content of in_flight_fence
     images_in_flight: Vec<vk::Fence>,
 
-    pub compt_buffer_memory_in: vk::DeviceMemory,
-    pub compt_buffer_memory_out: vk::DeviceMemory,
-
     pub index_buffer: vk::Buffer,
     pub index_buffer_memory: vk::DeviceMemory,
 
@@ -393,8 +388,9 @@ pub struct AppData {
     pub descriptor_pool: vk::DescriptorPool,
     pub descriptor_sets: Vec<vk::DescriptorSet>, // is implicitly freed when we free the pool
 
-    pub compute_in_buffer: vk::Buffer,
-    pub compute_out_buffer: vk::Buffer,
+    pub compute_device_memory: vk::DeviceMemory,
+    pub compute_buffer_one: vk::Buffer,
+    pub compute_buffer_two: vk::Buffer,
     pub compute_descriptor_pool: vk::DescriptorPool,
     pub compute_descriptor_set: Vec<vk::DescriptorSet>, // is implicitly freed when we free the pool
 }
@@ -559,9 +555,7 @@ use crate::vulkan::init_app::{
     check_physical_device_extensions, create_instance, create_logical_device,
 };
 ///////////////////////////////////////
-use crate::vulkan::obj::{
-    create_compute_buffer, create_uniform_buffers, Mat4, UniformBufferObject,
-};
+use crate::vulkan::obj::{create_uniform_buffers, init_compt_buffers, Mat4, UniformBufferObject};
 /// Pipeline //////////////////////////
 ///////////////////////////////////////
 use crate::vulkan::pipeline::create_pipeline_all;

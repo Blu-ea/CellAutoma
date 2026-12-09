@@ -5,7 +5,7 @@ use cgmath::{vec2, vec3, Point3};
 use vulkanalia::prelude::v1_0::*;
 
 use crate::vulkan::{
-    app::{copy_buffer, create_buffer},
+    app::{copy_buffer, create_buffer, get_memory_type_index},
     AppData,
 };
 use std::ptr::copy_nonoverlapping as memcpy;
@@ -127,82 +127,80 @@ pub unsafe fn create_uniform_buffers(
     Ok(())
 }
 
-pub unsafe fn create_compute_buffer(
+pub unsafe fn init_compt_buffers(
     instance: &Instance,
     device: &Device,
     data: &mut AppData,
 ) -> Result<()> {
-    let max_buffer_size = 100;
+    let max_buffer_size = 100 * 100; // X, Y square
     let size = (size_of::<Vertex>() * max_buffer_size) as u64;
     let usage = vk::BufferUsageFlags::VERTEX_BUFFER
         | vk::BufferUsageFlags::STORAGE_BUFFER
         | vk::BufferUsageFlags::TRANSFER_DST;
-    let properties = vk::MemoryPropertyFlags::DEVICE_LOCAL
-        | vk::MemoryPropertyFlags::HOST_COHERENT
-        | vk::MemoryPropertyFlags::HOST_VISIBLE;
+    let properties = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+    // | vk::MemoryPropertyFlags::HOST_COHERENT
+    // | vk::MemoryPropertyFlags::HOST_VISIBLE;
 
-    {
-        // Read In Buffer
-        let (staging_buffer, staging_buffer_memory) = create_buffer(
+    let (staging_buffer, staging_buffer_memory) = create_buffer(
+        instance,
+        device,
+        data,
+        size,
+        vk::BufferUsageFlags::TRANSFER_SRC,
+        vk::MemoryPropertyFlags::HOST_COHERENT | vk::MemoryPropertyFlags::HOST_VISIBLE,
+    )?;
+
+    let memory = device.map_memory(staging_buffer_memory, 0, size, vk::MemoryMapFlags::empty())?;
+
+    core::ptr::write_bytes(memory.cast::<u8>(), 0, size as usize);
+    memcpy(
+        VERTICES.as_ptr(),
+        memory.cast(),
+        size_of::<Vertex>() * VERTICES.len(),
+    );
+
+    device.unmap_memory(staging_buffer_memory);
+
+    let buffer_info = vk::BufferCreateInfo::builder()
+        .size(size)
+        .usage(usage)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE);
+    data.compute_buffer_one = device.create_buffer(&buffer_info, None)?;
+    data.compute_buffer_two = device.create_buffer(&buffer_info, None)?;
+    let req_one = device.get_buffer_memory_requirements(data.compute_buffer_one);
+    let req_two = device.get_buffer_memory_requirements(data.compute_buffer_two);
+
+    let offset_one: vk::DeviceSize = 0;
+    let offset_two = (offset_one + req_one.size).next_multiple_of(req_two.alignment);
+    let total = offset_two + req_two.size;
+
+    let mut requirements = req_one;
+    requirements.memory_type_bits &= req_two.memory_type_bits;
+
+    let memory_info = vk::MemoryAllocateInfo::builder()
+        .allocation_size(total)
+        .memory_type_index(get_memory_type_index(
             instance,
-            device,
             data,
-            size,
-            vk::BufferUsageFlags::TRANSFER_SRC,
-            vk::MemoryPropertyFlags::HOST_COHERENT | vk::MemoryPropertyFlags::HOST_VISIBLE,
-        )?;
+            properties,
+            requirements,
+        )?);
 
-        let memory =
-            device.map_memory(staging_buffer_memory, 0, size, vk::MemoryMapFlags::empty())?;
+    data.compute_device_memory = device.allocate_memory(&memory_info, None)?;
+    device.bind_buffer_memory(
+        data.compute_buffer_one,
+        data.compute_device_memory,
+        offset_one,
+    )?;
+    device.bind_buffer_memory(
+        data.compute_buffer_two,
+        data.compute_device_memory,
+        offset_two,
+    )?;
+    copy_buffer(device, data, staging_buffer, data.compute_buffer_one, size)?;
 
-        memcpy(
-            VERTICES.as_ptr(),
-            memory.cast(),
-            size_of::<Vertex>() * VERTICES.len(),
-        );
+    device.destroy_buffer(staging_buffer, None);
+    device.free_memory(staging_buffer_memory, None);
 
-        device.unmap_memory(staging_buffer_memory);
-
-        let (comp_vertex_buffer, comp_vertex_buffer_memory) =
-            create_buffer(instance, device, data, size, usage, properties)?;
-
-        copy_buffer(device, data, staging_buffer, comp_vertex_buffer, size)?;
-
-        data.compute_in_buffer = comp_vertex_buffer;
-        data.compt_buffer_memory_in = comp_vertex_buffer_memory;
-
-        device.destroy_buffer(staging_buffer, None);
-        device.free_memory(staging_buffer_memory, None);
-    }
-    /////
-    {
-        // Write Out Buffer
-        let (staging_buffer, staging_buffer_memory) = create_buffer(
-            instance,
-            device,
-            data,
-            size,
-            vk::BufferUsageFlags::TRANSFER_SRC,
-            vk::MemoryPropertyFlags::HOST_COHERENT | vk::MemoryPropertyFlags::HOST_VISIBLE,
-        )?;
-
-        let memory =
-            device.map_memory(staging_buffer_memory, 0, size, vk::MemoryMapFlags::empty())?;
-
-        // memcpy(VERTICES.as_ptr(), memory.cast(), size as usize);
-
-        device.unmap_memory(staging_buffer_memory);
-
-        let (comp_vertex_buffer, comp_vertex_buffer_memory) =
-            create_buffer(instance, device, data, size, usage, properties)?;
-
-        copy_buffer(device, data, staging_buffer, comp_vertex_buffer, size)?;
-
-        data.compute_out_buffer = comp_vertex_buffer;
-        data.compt_buffer_memory_out = comp_vertex_buffer_memory;
-
-        device.destroy_buffer(staging_buffer, None);
-        device.free_memory(staging_buffer_memory, None);
-    }
     Ok(())
 }

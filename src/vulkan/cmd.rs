@@ -80,7 +80,7 @@ pub unsafe fn create_command_buffers(device: &Device, data: &mut AppData) -> Res
             );
             // TODO : The render buffer should read from both buffer, not only one
             // if not, the render will show one pass out of two
-            device.cmd_bind_vertex_buffers(*command_buffer, 0, &[data.compute_out_buffer], &[0]);
+            device.cmd_bind_vertex_buffers(*command_buffer, 0, &[data.compute_buffer_one], &[0]);
             device.cmd_bind_descriptor_sets(
                 *command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,
@@ -103,6 +103,7 @@ pub unsafe fn create_command_buffers(device: &Device, data: &mut AppData) -> Res
             &[] as &[BufferMemoryBarrier],
             &[] as &[ImageMemoryBarrier],
         );
+
         {
             // Compute pipeline
             device.cmd_bind_pipeline(

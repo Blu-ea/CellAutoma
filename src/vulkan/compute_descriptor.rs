@@ -49,7 +49,7 @@ pub unsafe fn allocate_compute_descriptor_set(device: &Device, data: &mut AppDat
         .set_layouts(layouts);
 
     data.compute_descriptor_set = device.allocate_descriptor_sets(&info)?;
-    let compute_buffer_list = [data.compute_in_buffer, data.compute_out_buffer];
+    let compute_buffer_list = [data.compute_buffer_one, data.compute_buffer_two];
     for i in 0..2 {
         // Update: bind the in/out buffers
         let in_info = &[vk::DescriptorBufferInfo::builder()
